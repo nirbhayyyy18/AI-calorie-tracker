@@ -33,4 +33,12 @@ describe('API smoke and auth guard tests', () => {
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe('NOT_FOUND');
   });
+
+  it('handles OPTIONS preflight requests without returning 401', async () => {
+    const res = await request(app)
+      .options('/api/v1/nutrition/cumulative')
+      .set('Origin', 'http://localhost:3000')
+      .set('Access-Control-Request-Method', 'GET');
+    expect(res.status).toBe(204);
+  });
 });

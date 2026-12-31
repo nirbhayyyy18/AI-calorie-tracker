@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { env, featureFlags } from '../config/env.js';
+import { allowedOrigins, env, featureFlags } from '../config/env.js';
 
 export const healthRouter = Router();
 
@@ -10,6 +10,7 @@ healthRouter.get('/', (_req, res) => {
     version: '1.0.0',
     timestamp: new Date().toISOString(),
     environment: env.NODE_ENV,
+    allowedOrigins,
     integrations: {
       database: featureFlags.dbConfigured,
       supabaseAuth: featureFlags.supabaseConfigured,

@@ -35,7 +35,13 @@ export function createApp() {
     optionsSuccessStatus: 204,
   });
   app.use(corsMiddleware);
-  app.options('*', corsMiddleware);
+  app.use((req, res, next) => {
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
 
   app.use(express.json({ limit: '2mb' }));
   app.use(generalRateLimiter);
