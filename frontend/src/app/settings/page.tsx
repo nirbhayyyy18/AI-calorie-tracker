@@ -21,6 +21,7 @@ export default function SettingsPage() {
   const [dietaryPreference, setDietaryPreference] = useState('veg');
   const [waterGoalMl, setWaterGoalMl] = useState(2500);
   const [separateExerciseMode, setSeparateExerciseMode] = useState(true);
+  const [baselineBurnMode, setBaselineBurnMode] = useState<'conservative' | 'standard'>('conservative');
   const [retainMealPhotos, setRetainMealPhotos] = useState(true);
 
   const [startWeightKg, setStartWeightKg] = useState('75');
@@ -39,6 +40,7 @@ export default function SettingsPage() {
     try {
       const res = await apiFetch<{
         profile: Record<string, unknown>;
+        baselineBurnMode?: 'conservative' | 'standard';
         activeGoal: Record<string, unknown> | null;
         metrics: {
           bmi: { bmi: number; category: string } | null;
@@ -55,6 +57,7 @@ export default function SettingsPage() {
       setDietaryPreference(String(p.dietaryPreference ?? 'veg'));
       setWaterGoalMl(Number(p.waterGoalMl ?? 2500));
       setSeparateExerciseMode(Boolean(p.separateExerciseMode ?? true));
+      setBaselineBurnMode(res.baselineBurnMode === 'standard' ? 'standard' : 'conservative');
       setRetainMealPhotos(Boolean(p.retainMealPhotos ?? true));
       setMetrics(res.metrics);
       if (res.activeGoal) {
@@ -92,6 +95,7 @@ export default function SettingsPage() {
           dietaryPreference,
           waterGoalMl: Number(waterGoalMl),
           separateExerciseMode,
+          baselineBurnMode,
           retainMealPhotos,
         }),
       });
@@ -235,7 +239,45 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        <div className="space-y-2.5 border-t border-slate-100 pt-4 text-xs">
+        <div className="space-y-3 border-t border-slate-100 pt-4 text-xs">
+          <div>
+            <p className="label mb-2">Baseline Daily Burn Formula</p>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setBaselineBurnMode('conservative')}
+                className={`rounded-xl border p-3 text-left transition ${
+                  baselineBurnMode === 'conservative'
+                    ? 'border-brand-600 bg-brand-50/70 ring-2 ring-brand-500/20'
+                    : 'border-slate-200 bg-white hover:bg-slate-50'
+                }`}
+              >
+                <p className="text-xs font-bold text-slate-900">
+                  Conservative (1.0× BMR) · Recommended
+                </p>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                  Starts from resting BMR only and adds your logged walks, commutes, chores &amp;
+                  workouts (net MET − 1). Zero double-counting — closest to real scale weight.
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBaselineBurnMode('standard')}
+                className={`rounded-xl border p-3 text-left transition ${
+                  baselineBurnMode === 'standard'
+                    ? 'border-brand-600 bg-brand-50/70 ring-2 ring-brand-500/20'
+                    : 'border-slate-200 bg-white hover:bg-slate-50'
+                }`}
+              >
+                <p className="text-xs font-bold text-slate-900">Standard (1.2× TDEE)</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                  Sedentary multiplier (already includes ~3–4k casual steps &amp; digestion). Better
+                  only if you do NOT log small daily walks.
+                </p>
+              </button>
+            </div>
+          </div>
+
           <label className="flex items-start gap-2.5">
             <input
               type="checkbox"
@@ -244,7 +286,7 @@ export default function SettingsPage() {
               onChange={(e) => setSeparateExerciseMode(e.target.checked)}
             />
             <span>
-              <strong>Separate exercise accounting (recommended):</strong> Keeps baseline TDEE at 1.2× and adds logged workouts separately so exercise is never double-counted.
+              <strong>Separate exercise accounting (recommended):</strong> Adds logged workouts on top of your selected baseline without double-counting.
             </span>
           </label>
           <label className="flex items-start gap-2.5">

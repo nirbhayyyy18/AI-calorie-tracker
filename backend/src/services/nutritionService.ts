@@ -6,6 +6,7 @@ import {
   calculateTdee,
   sumMacros,
   type ActivityLevel,
+  type BaselineBurnMode,
   type BiologicalSex,
 } from '../domain/calculations.js';
 import { calculateAgeYears, enumerateDates, toLocalDateString } from '../lib/date.js';
@@ -28,6 +29,12 @@ export interface ProfileRow {
   quietHoursEnd: string | null;
   notificationsEnabled: boolean;
   theme: string;
+  preferences?: Record<string, unknown> | null;
+}
+
+export function getBaselineBurnMode(profile: ProfileRow): BaselineBurnMode {
+  const mode = profile.preferences?.baselineBurnMode;
+  return mode === 'standard' ? 'standard' : 'conservative';
 }
 
 export interface GoalRow {
@@ -224,12 +231,15 @@ export async function getDailyNutrition(userId: string, requestedDate?: string) 
   const sex = (profile.sexForBmr as BiologicalSex) ?? 'unspecified';
   const activityLevel = (activeGoal?.activityLevel as ActivityLevel) ?? 'sedentary';
 
+  const baselineBurnMode = getBaselineBurnMode(profile);
   const bmi = latestWeightKg && heightCm ? calculateBmi(latestWeightKg, heightCm) : null;
   const bmr =
     latestWeightKg && heightCm && ageYears
       ? calculateBmr(latestWeightKg, heightCm, ageYears, sex)
       : null;
-  const tdee = bmr ? calculateTdee(bmr.bmr, activityLevel, profile.separateExerciseMode) : null;
+  const tdee = bmr
+    ? calculateTdee(bmr.bmr, activityLevel, profile.separateExerciseMode, baselineBurnMode)
+    : null;
   const energyBalance = bmr
     ? calculateEnergyBalance({
         intakeKcal: totals.kcal,
@@ -237,6 +247,7 @@ export async function getDailyNutrition(userId: string, requestedDate?: string) 
         activityLevel,
         loggedActivityKcal: activityKcal,
         separateExerciseMode: profile.separateExerciseMode,
+        baselineBurnMode,
       })
     : null;
 
@@ -290,6 +301,7 @@ export async function getDailyNutrition(userId: string, requestedDate?: string) 
       energyBalance,
       latestWeightKg,
       weightSource,
+      baselineBurnMode,
     },
   };
 }
@@ -467,11 +479,14 @@ export async function getCumulativeBurnSummary(userId: string) {
   const sex = (profile.sexForBmr as BiologicalSex) ?? 'unspecified';
   const activityLevel = (activeGoal?.activityLevel as ActivityLevel) ?? 'sedentary';
 
+  const baselineBurnMode = getBaselineBurnMode(profile);
   const bmr =
     latestWeightKg && heightCm && ageYears
       ? calculateBmr(latestWeightKg, heightCm, ageYears, sex)
       : null;
-  const tdee = bmr ? calculateTdee(bmr.bmr, activityLevel, profile.separateExerciseMode) : null;
+  const tdee = bmr
+    ? calculateTdee(bmr.bmr, activityLevel, profile.separateExerciseMode, baselineBurnMode)
+    : null;
 
   const baselineDailyBurnKcal = tdee?.baselineTdee ?? null;
   const toDateStr = (d: unknown) =>
@@ -521,6 +536,7 @@ export async function getCumulativeBurnSummary(userId: string) {
     profileReady: baselineDailyBurnKcal !== null,
     bmrKcal: bmr?.bmr ?? null,
     baselineDailyBurnKcal,
+    baselineBurnMode,
     separateExerciseMode: profile.separateExerciseMode,
     loggedDaysCount: days.length,
     totalIntakeKcal,

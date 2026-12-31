@@ -69,6 +69,7 @@ export const profileUpdateSchema = z.object({
   waterGoalMl: z.number().int().min(500).max(10000).optional(),
   language: z.enum(['en', 'hi', 'hinglish']).optional(),
   separateExerciseMode: z.boolean().optional(),
+  baselineBurnMode: z.enum(['conservative', 'standard']).optional(),
   retainMealPhotos: z.boolean().optional(),
   quietHoursStart: z
     .string()

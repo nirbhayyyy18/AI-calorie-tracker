@@ -28,17 +28,31 @@ describe('calculations engine', () => {
   });
 
   it('prevents double counting of logged exercise in separateExerciseMode', () => {
-    const balanceSeparate = calculateEnergyBalance({
+    const balanceConservative = calculateEnergyBalance({
       intakeKcal: 2000,
       bmr: 1700,
       activityLevel: 'moderate',
       loggedActivityKcal: 350,
       separateExerciseMode: true,
+      baselineBurnMode: 'conservative',
     });
-    // Baseline sedentary = 1700 * 1.2 = 2040; + 350 = 2390
-    expect(balanceSeparate.baselineExpenditureKcal).toBe(2040);
-    expect(balanceSeparate.totalEstimatedExpenditureKcal).toBe(2390);
-    expect(balanceSeparate.estimatedBalanceKcal).toBe(-390);
+    // Conservative default: baseline = 1.0x BMR (1700) + 350 net activity = 2050
+    expect(balanceConservative.baselineExpenditureKcal).toBe(1700);
+    expect(balanceConservative.totalEstimatedExpenditureKcal).toBe(2050);
+    expect(balanceConservative.estimatedBalanceKcal).toBe(-50);
+
+    const balanceStandard = calculateEnergyBalance({
+      intakeKcal: 2000,
+      bmr: 1700,
+      activityLevel: 'moderate',
+      loggedActivityKcal: 350,
+      separateExerciseMode: true,
+      baselineBurnMode: 'standard',
+    });
+    // Standard sedentary = 1700 * 1.2 = 2040; + 350 = 2390
+    expect(balanceStandard.baselineExpenditureKcal).toBe(2040);
+    expect(balanceStandard.totalEstimatedExpenditureKcal).toBe(2390);
+    expect(balanceStandard.estimatedBalanceKcal).toBe(-390);
 
     const balanceLifestyle = calculateEnergyBalance({
       intakeKcal: 2000,
@@ -85,9 +99,10 @@ describe('calculations engine', () => {
     });
   });
 
-  it('calculateTdee clearly notes assumption', () => {
+  it('calculateTdee uses conservative 1.0x default and clearly notes assumption', () => {
     const tdee = calculateTdee(1600, 'active', true);
-    expect(tdee.activityFactor).toBe(1.2);
+    expect(tdee.activityFactor).toBe(1.0);
     expect(tdee.includesPlannedExercise).toBe(false);
+    expect(calculateTdee(1600, 'active', true, 'standard').activityFactor).toBe(1.2);
   });
 });

@@ -29,6 +29,7 @@ interface CumulativeBurnResponse {
   profileReady: boolean;
   bmrKcal: number | null;
   baselineDailyBurnKcal: number | null;
+  baselineBurnMode?: 'conservative' | 'standard';
   loggedDaysCount: number;
   totalIntakeKcal: number;
   totalActivityBurnKcal: number;
@@ -243,8 +244,8 @@ export default function DashboardPage() {
           <p className="text-[11px] leading-relaxed text-slate-500">
             {baselineBurn !== null ? (
               <>
-                Normal body burn: <strong className="text-slate-700">{baselineBurn.toLocaleString()}</strong>
-                {bmrKcal ? ` (BMR ${bmrKcal})` : ''}
+                {cumulative?.baselineBurnMode === 'standard' ? 'Standard 1.2×' : 'Conservative 1.0× BMR'}
+                {' · '}Normal body burn: <strong className="text-slate-700">{baselineBurn.toLocaleString()}</strong>
                 {' + '}Workouts: <strong className="text-rose-600">{activityBurn.toLocaleString()}</strong>
               </>
             ) : (

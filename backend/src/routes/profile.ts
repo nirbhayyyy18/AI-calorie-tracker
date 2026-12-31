@@ -4,7 +4,7 @@ import { asyncHandler, AppError } from '../lib/errors.js';
 import { getAuthenticatedUserId, requireAuth } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import { goalUpsertSchema, profileUpdateSchema } from '../schemas/api.js';
-import { getOrCreateProfile, type GoalRow } from '../services/nutritionService.js';
+import { getBaselineBurnMode, getOrCreateProfile, type GoalRow } from '../services/nutritionService.js';
 import {
   calculateBmi,
   calculateBmr,
@@ -26,6 +26,13 @@ async function applyProfileUpdates(userId: string, body: Record<string, unknown>
   const sql = getSql();
   const current = await getOrCreateProfile(userId);
 
+  const currentPrefs =
+    current.preferences && typeof current.preferences === 'object' ? current.preferences : {};
+  const nextPrefs =
+    body.baselineBurnMode !== undefined
+      ? { ...currentPrefs, baselineBurnMode: body.baselineBurnMode }
+      : currentPrefs;
+
   const [updated] = await sql`
     UPDATE profiles SET
       display_name = ${(body.displayName as string) ?? current.displayName},
@@ -44,6 +51,7 @@ async function applyProfileUpdates(userId: string, body: Record<string, unknown>
       quiet_hours_end = ${body.quietHoursEnd !== undefined ? (body.quietHoursEnd as string | null) : current.quietHoursEnd},
       notifications_enabled = ${body.notificationsEnabled !== undefined ? Boolean(body.notificationsEnabled) : current.notificationsEnabled},
       theme = ${(body.theme as string) ?? current.theme},
+      preferences = ${JSON.stringify(nextPrefs)}::jsonb,
       updated_at = now()
     WHERE user_id = ${userId}
     RETURNING *
@@ -87,15 +95,19 @@ profileRouter.get(
     const sex = (profile.sexForBmr as BiologicalSex) ?? 'unspecified';
     const activityLevel = (activeGoalRows[0]?.activityLevel as ActivityLevel) ?? 'sedentary';
 
+    const baselineBurnMode = getBaselineBurnMode(profile);
     const bmi = latestWeightKg && heightCm ? calculateBmi(latestWeightKg, heightCm) : null;
     const bmr =
       latestWeightKg && heightCm && ageYears
         ? calculateBmr(latestWeightKg, heightCm, ageYears, sex)
         : null;
-    const tdee = bmr ? calculateTdee(bmr.bmr, activityLevel, profile.separateExerciseMode) : null;
+    const tdee = bmr
+      ? calculateTdee(bmr.bmr, activityLevel, profile.separateExerciseMode, baselineBurnMode)
+      : null;
 
     res.json({
       profile,
+      baselineBurnMode,
       activeGoal: activeGoalRows[0] ?? null,
       latestWeightKg,
       metrics: { bmi, bmr, tdee },
@@ -190,7 +202,12 @@ profileRouter.patch(
     if (heightCm && ageYears) {
       const bmr = calculateBmr(input.startWeightKg, heightCm, ageYears, sex);
       bmrValue = bmr.bmr;
-      const tdee = calculateTdee(bmr.bmr, input.activityLevel, profile.separateExerciseMode);
+      const tdee = calculateTdee(
+        bmr.bmr,
+        input.activityLevel,
+        profile.separateExerciseMode,
+        getBaselineBurnMode(profile),
+      );
       const suggested = suggestTargets({
         bmr: bmr.bmr,
         tdee: tdee.baselineTdee,

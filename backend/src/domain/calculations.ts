@@ -1,4 +1,5 @@
 export type BiologicalSex = 'male' | 'female' | 'unspecified';
+export type BaselineBurnMode = 'conservative' | 'standard';
 
 export type ActivityLevel =
   | 'sedentary'
@@ -156,15 +157,28 @@ export function calculateBmr(
 
 /**
  * Computes baseline TDEE using a transparent activity-factor model.
- * When `separateExerciseMode` is true, baseline is capped at sedentary (1.2x) so logged
- * workouts can be added on top without double counting.
+ * When `separateExerciseMode` is true:
+ * - 'conservative' (default): baseline = 1.0× BMR (zero double-counting when all walks/chores/workouts are logged separately!)
+ * - 'standard': baseline = 1.2× BMR (sedentary factor including ~3-4k incidental steps + TEF)
  */
 export function calculateTdee(
   bmr: number,
   activityLevel: ActivityLevel = 'sedentary',
   separateExerciseMode = true,
+  baselineBurnMode: BaselineBurnMode = 'conservative',
 ): TdeeResult {
   if (bmr <= 0) throw new Error('BMR must be positive.');
+
+  if (separateExerciseMode && baselineBurnMode === 'conservative') {
+    return {
+      baselineTdee: roundInt(bmr),
+      activityFactor: 1.0,
+      activityLevel: 'sedentary',
+      includesPlannedExercise: false,
+      assumption:
+        'Conservative mode: Baseline uses 1.0× BMR (resting burn only). All logged walks, commutes, chores & workouts (net MET − 1) are added separately with zero double-counting.',
+    };
+  }
 
   const effectiveLevel: ActivityLevel = separateExerciseMode ? 'sedentary' : activityLevel;
   const meta = ACTIVITY_FACTORS[effectiveLevel];
@@ -176,7 +190,7 @@ export function calculateTdee(
     activityLevel: effectiveLevel,
     includesPlannedExercise: meta.includesExercise,
     assumption: separateExerciseMode
-      ? 'Baseline uses sedentary factor (1.2×) excluding planned exercise; separately logged activities are added on top to prevent double counting.'
+      ? 'Standard mode: Baseline uses sedentary factor (1.2× BMR, includes typical incidental movement & TEF); separately logged activities are added on top.'
       : `Baseline uses ${meta.label} (${meta.factor}×) which already estimates typical exercise; logged workouts are shown separately and NOT added again.`,
   };
 }
@@ -190,9 +204,11 @@ export function calculateEnergyBalance(params: {
   activityLevel: ActivityLevel;
   loggedActivityKcal: number;
   separateExerciseMode?: boolean;
+  baselineBurnMode?: BaselineBurnMode;
 }): EnergyBalanceResult {
   const separateMode = params.separateExerciseMode ?? true;
-  const tdee = calculateTdee(params.bmr, params.activityLevel, separateMode);
+  const burnMode: BaselineBurnMode = params.baselineBurnMode ?? 'conservative';
+  const tdee = calculateTdee(params.bmr, params.activityLevel, separateMode, burnMode);
   const separateActivityKcal = separateMode ? roundInt(params.loggedActivityKcal) : 0;
   const totalEstimatedExpenditureKcal = tdee.baselineTdee + separateActivityKcal;
   const intakeKcal = roundInt(params.intakeKcal);
@@ -204,7 +220,9 @@ export function calculateEnergyBalance(params: {
     totalEstimatedExpenditureKcal,
     estimatedBalanceKcal: intakeKcal - totalEstimatedExpenditureKcal,
     note: separateMode
-      ? 'Estimated balance = intake − (baseline BMR×1.2 + logged activities). Not a direct fat-loss measurement; water, glycogen and digestion affect scale weight.'
+      ? burnMode === 'conservative'
+        ? 'Conservative estimate = intake − (1.0× BMR + net logged activities). Zero double-counting of daily walks & chores.'
+        : 'Standard estimate = intake − (1.2× BMR + net logged activities). Not a direct fat-loss measurement; water & glycogen affect scale weight.'
       : 'Estimated balance = intake − lifestyle TDEE (exercise already included in activity multiplier; logged workouts are displayed for reference only to avoid double counting).',
   };
 }
