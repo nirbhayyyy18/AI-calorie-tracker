@@ -56,12 +56,14 @@ export function estimateActivityCalories(params: {
   const duration = Math.max(0, params.durationMinutes);
   const weight = Math.max(25, Math.min(300, params.weightKg));
   const met = getMetValue(params.activityType, params.intensity ?? 'moderate');
-  const estimatedKcal = Math.round(((met * 3.5 * weight) / 200) * duration);
+  // Subtract resting 1.0 MET so baseline BMR/TDEE is never double-counted
+  const netMet = Math.max(0.5, met - 1.0);
+  const estimatedKcal = Math.round(((netMet * 3.5 * weight) / 200) * duration);
 
   return {
     estimatedKcal,
     metUsed: met,
-    method: `met_${params.activityType}_${params.intensity ?? 'moderate'}`,
-    formula: 'MET × 3.5 × weight(kg) / 200 × duration(min)',
+    method: `net_met_${params.activityType}_${params.intensity ?? 'moderate'}`,
+    formula: '(MET − 1.0) × 3.5 × weight(kg) / 200 × duration(min)',
   };
 }

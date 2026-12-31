@@ -432,29 +432,53 @@ function AddMealContent() {
 
         {mode === 'photo' ? (
           <div className="space-y-4">
-            <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/70 p-6 text-center transition hover:border-brand-400">
+            <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/70 p-5 text-center">
               {photoPreview ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={photoPreview} alt="Meal preview" className="max-h-56 rounded-xl object-contain" />
+                <img src={photoPreview} alt="Meal preview" className="mb-3 max-h-56 rounded-xl object-contain" />
               ) : (
                 <>
                   <Upload className="mb-2 h-8 w-8 text-slate-400" />
-                  <span className="text-sm font-semibold text-slate-700">Take photo or choose from gallery</span>
+                  <span className="text-sm font-semibold text-slate-700">Add a meal photo</span>
                   <span className="mt-1 text-xs text-slate-500">JPEG, PNG, WebP (private storage, max 5 MB)</span>
                 </>
               )}
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp,image/heic"
-                capture="environment"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0] ?? null;
-                  setPhotoFile(file);
-                  setPhotoPreview(file ? URL.createObjectURL(file) : null);
-                }}
-              />
-            </label>
+
+              <div className="mt-4 flex w-full flex-wrap items-center justify-center gap-2.5">
+                <label className="btn-secondary cursor-pointer text-xs">
+                  <Camera className="h-4 w-4 text-brand-700" />
+                  Take Photo
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] ?? null;
+                      setPhotoFile(file);
+                      setPhotoPreview(file ? URL.createObjectURL(file) : null);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+
+                <label className="btn-primary cursor-pointer text-xs">
+                  <Upload className="h-4 w-4" />
+                  Choose from Gallery
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] ?? null;
+                      setPhotoFile(file);
+                      setPhotoPreview(file ? URL.createObjectURL(file) : null);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
             <input
               type="text"
               className="input"
