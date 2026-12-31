@@ -456,12 +456,55 @@ export interface AiActivitySegment {
 }
 
 export interface AiActivityAnalysisResult {
+  transcription?: string | null;
   activities: AiActivitySegment[];
   totalEstimatedKcal: number;
   needsClarification: boolean;
   followUpQuestions: string[];
   notes: string;
   disclaimer: string;
+}
+
+function normalizeActivityResponse(rawText: string): AiActivityAnalysisResult {
+  let parsed: Partial<AiActivityAnalysisResult>;
+  try {
+    parsed = JSON.parse(extractJsonText(rawText)) as Partial<AiActivityAnalysisResult>;
+  } catch {
+    throw new AppError(
+      502,
+      'AI_INVALID_JSON',
+      'AI returned an unreadable activity format. Please try again or rephrase.',
+    );
+  }
+
+  const activities = Array.isArray(parsed.activities) ? parsed.activities : [];
+  const totalEstimatedKcal = activities.reduce(
+    (s, a) => s + Math.max(0, Math.round(Number(a.estimatedKcal) || 0)),
+    0,
+  );
+
+  return {
+    transcription: typeof parsed.transcription === 'string' ? parsed.transcription : null,
+    activities: activities.map((a) => ({
+      label: String(a.label || a.activityType || 'Activity'),
+      activityType: a.activityType || 'custom',
+      durationMinutes: Math.max(1, Number(a.durationMinutes) || 10),
+      distanceKm: a.distanceKm != null ? Number(a.distanceKm) : null,
+      intensity: a.intensity || 'moderate',
+      metUsed: Number(a.metUsed) || 3.5,
+      estimatedKcal: Math.max(0, Math.round(Number(a.estimatedKcal) || 0)),
+      confidence: a.confidence || 'medium',
+      assumptions: String(a.assumptions || ''),
+    })),
+    totalEstimatedKcal,
+    needsClarification: Boolean(parsed.needsClarification),
+    followUpQuestions: Array.isArray(parsed.followUpQuestions) ? parsed.followUpQuestions : [],
+    notes: typeof parsed.notes === 'string' ? parsed.notes : '',
+    disclaimer:
+      typeof parsed.disclaimer === 'string'
+        ? parsed.disclaimer
+        : 'Active burn estimates subtract resting BMR (MET − 1) to avoid double counting against your normal daily burn.',
+  };
 }
 
 export async function analyzeActivityText(params: {
@@ -488,45 +531,83 @@ export async function analyzeActivityText(params: {
     temperature: 0.1,
   });
 
-  let parsed: Partial<AiActivityAnalysisResult>;
-  try {
-    parsed = JSON.parse(extractJsonText(text)) as Partial<AiActivityAnalysisResult>;
-  } catch {
-    throw new AppError(
-      502,
-      'AI_INVALID_JSON',
-      'AI returned an unreadable activity format. Please try again or rephrase.',
-    );
-  }
+  return {
+    result: normalizeActivityResponse(text),
+    model,
+    promptVersion: ACTIVITY_PROMPT_VERSION,
+    latencyMs,
+  };
+}
 
-  const activities = Array.isArray(parsed.activities) ? parsed.activities : [];
-  const totalEstimatedKcal = activities.reduce(
-    (s, a) => s + Math.max(0, Math.round(Number(a.estimatedKcal) || 0)),
-    0,
-  );
+export async function analyzeActivityAudio(params: {
+  buffer: Buffer;
+  mimeType: string;
+  weightKg: number;
+}): Promise<{
+  result: AiActivityAnalysisResult;
+  model: string;
+  promptVersion: string;
+  latencyMs: number;
+}> {
+  const prompt = [
+    `User body weight: ${params.weightKg} kg`,
+    'Listen to this voice note describing walks, commutes, stairs, chores, or workouts (may be in Hindi, Hinglish, or English).',
+    'Include what the user said inside a "transcription" field in the JSON, then break down every active segment with NET-above-rest calories (MET - 1.0).',
+    'If round-trip is mentioned, include both ways. Do NOT inflate passive train/bus sitting time.',
+    'Return ONLY valid JSON.',
+  ].join('\n');
+
+  const { text, model, latencyMs } = await callGemini({
+    systemInstruction: ACTIVITY_ANALYSIS_SYSTEM_PROMPT,
+    userParts: [
+      { text: prompt },
+      { inlineData: { mimeType: params.mimeType, data: params.buffer.toString('base64') } },
+    ],
+    jsonMode: true,
+    temperature: 0.1,
+  });
 
   return {
-    result: {
-      activities: activities.map((a) => ({
-        label: String(a.label || a.activityType || 'Activity'),
-        activityType: a.activityType || 'custom',
-        durationMinutes: Math.max(1, Number(a.durationMinutes) || 10),
-        distanceKm: a.distanceKm != null ? Number(a.distanceKm) : null,
-        intensity: a.intensity || 'moderate',
-        metUsed: Number(a.metUsed) || 3.5,
-        estimatedKcal: Math.max(0, Math.round(Number(a.estimatedKcal) || 0)),
-        confidence: a.confidence || 'medium',
-        assumptions: String(a.assumptions || ''),
-      })),
-      totalEstimatedKcal,
-      needsClarification: Boolean(parsed.needsClarification),
-      followUpQuestions: Array.isArray(parsed.followUpQuestions) ? parsed.followUpQuestions : [],
-      notes: typeof parsed.notes === 'string' ? parsed.notes : '',
-      disclaimer:
-        typeof parsed.disclaimer === 'string'
-          ? parsed.disclaimer
-          : 'Active burn estimates subtract resting BMR (MET − 1) to avoid double counting against your normal daily burn.',
-    },
+    result: normalizeActivityResponse(text),
+    model,
+    promptVersion: ACTIVITY_PROMPT_VERSION,
+    latencyMs,
+  };
+}
+
+export async function analyzeActivityImage(params: {
+  buffer: Buffer;
+  mimeType: string;
+  weightKg: number;
+  caption?: string;
+}): Promise<{
+  result: AiActivityAnalysisResult;
+  model: string;
+  promptVersion: string;
+  latencyMs: number;
+}> {
+  const prompt = [
+    `User body weight: ${params.weightKg} kg`,
+    'Analyze this image/screenshot (e.g. step counter, Google Fit, Apple Health, smartwatch, treadmill display, or gym log).',
+    params.caption ? `User note: "${params.caption}"` : '',
+    'Extract the activity, steps, distance, duration, and active calories. If gross calories are shown, note that clearly in assumptions and estimate NET active calories above resting BMR where appropriate.',
+    'Return ONLY valid JSON.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const { text, model, latencyMs } = await callGemini({
+    systemInstruction: ACTIVITY_ANALYSIS_SYSTEM_PROMPT,
+    userParts: [
+      { text: prompt },
+      { inlineData: { mimeType: params.mimeType, data: params.buffer.toString('base64') } },
+    ],
+    jsonMode: true,
+    temperature: 0.1,
+  });
+
+  return {
+    result: normalizeActivityResponse(text),
     model,
     promptVersion: ACTIVITY_PROMPT_VERSION,
     latencyMs,

@@ -176,10 +176,24 @@ export default function DashboardPage() {
             </button>
           </div>
           <div className="flex items-center gap-3 text-xs">
-            <Link href={`/add-meal?mode=voice&date=${date}`} className="inline-flex items-center gap-1 font-semibold text-slate-600 hover:text-brand-700">
+            <Link
+              href={
+                quickMode === 'activity'
+                  ? `/activity?mode=voice&date=${date}`
+                  : `/add-meal?mode=voice&date=${date}`
+              }
+              className="inline-flex items-center gap-1 font-semibold text-slate-600 hover:text-brand-700"
+            >
               <Mic className="h-3.5 w-3.5" /> Voice
             </Link>
-            <Link href={`/add-meal?mode=photo&date=${date}`} className="inline-flex items-center gap-1 font-semibold text-slate-600 hover:text-brand-700">
+            <Link
+              href={
+                quickMode === 'activity'
+                  ? `/activity?mode=photo&date=${date}`
+                  : `/add-meal?mode=photo&date=${date}`
+              }
+              className="inline-flex items-center gap-1 font-semibold text-slate-600 hover:text-brand-700"
+            >
               <Camera className="h-3.5 w-3.5" /> Photo
             </Link>
             <Link href="/import" className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:underline">

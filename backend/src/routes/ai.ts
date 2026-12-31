@@ -9,6 +9,8 @@ import { validateBody } from '../middleware/validate.js';
 import { aiTextAnalysisSchema } from '../schemas/api.js';
 import { z } from 'zod';
 import {
+  analyzeActivityAudio,
+  analyzeActivityImage,
   analyzeActivityText,
   analyzeFoodAudio,
   analyzeFoodImage,
@@ -429,6 +431,35 @@ aiRouter.post(
   }),
 );
 
+async function resolveUserWeightKg(userId: string): Promise<{
+  weightKg: number;
+  weightSource: 'weight_log' | 'goal_start_weight' | 'default_assumed';
+}> {
+  if (!featureFlags.dbConfigured) {
+    return { weightKg: 70, weightSource: 'default_assumed' };
+  }
+  const sql = getSql();
+  const [latestWeight] = await sql<Array<{ weightKg: string }>>`
+    SELECT weight_kg FROM weight_logs
+    WHERE user_id = ${userId}
+    ORDER BY measured_at DESC
+    LIMIT 1
+  `;
+  if (latestWeight) {
+    return { weightKg: Number(latestWeight.weightKg), weightSource: 'weight_log' };
+  }
+  const [activeGoal] = await sql<Array<{ startWeightKg: string }>>`
+    SELECT start_weight_kg FROM goals
+    WHERE user_id = ${userId} AND is_active = true
+    ORDER BY effective_from DESC
+    LIMIT 1
+  `;
+  if (activeGoal) {
+    return { weightKg: Number(activeGoal.startWeightKg), weightSource: 'goal_start_weight' };
+  }
+  return { weightKg: 70, weightSource: 'default_assumed' };
+}
+
 // AI-powered activity & commute calorie burn estimation (text -> review segments -> save)
 aiRouter.post(
   '/activity/text',
@@ -440,35 +471,8 @@ aiRouter.post(
   ),
   asyncHandler(async (req, res) => {
     const userId = getAuthenticatedUserId(req);
-    const sql = getSql();
     const input = req.body as { text: string; localDate?: string };
-
-    let weightKg = 70;
-    let weightSource: 'weight_log' | 'goal_start_weight' | 'default_assumed' = 'default_assumed';
-
-    if (featureFlags.dbConfigured) {
-      const [latestWeight] = await sql<Array<{ weightKg: string }>>`
-        SELECT weight_kg FROM weight_logs
-        WHERE user_id = ${userId}
-        ORDER BY measured_at DESC
-        LIMIT 1
-      `;
-      if (latestWeight) {
-        weightKg = Number(latestWeight.weightKg);
-        weightSource = 'weight_log';
-      } else {
-        const [activeGoal] = await sql<Array<{ startWeightKg: string }>>`
-          SELECT start_weight_kg FROM goals
-          WHERE user_id = ${userId} AND is_active = true
-          ORDER BY effective_from DESC
-          LIMIT 1
-        `;
-        if (activeGoal) {
-          weightKg = Number(activeGoal.startWeightKg);
-          weightSource = 'goal_start_weight';
-        }
-      }
-    }
+    const { weightKg, weightSource } = await resolveUserWeightKg(userId);
 
     const { result, model, promptVersion, latencyMs } = await analyzeActivityText({
       text: input.text,
@@ -481,6 +485,80 @@ aiRouter.post(
       model,
       promptVersion,
       requestMetadata: { textLength: input.text.length, weightKg, weightSource },
+      structuredResult: result as unknown as Record<string, unknown>,
+      status: result.needsClarification ? 'low_confidence' : 'success',
+      latencyMs,
+    });
+
+    res.json({
+      analysis: result,
+      meta: { model, promptVersion, latencyMs, weightUsedKg: weightKg, weightSource },
+    });
+  }),
+);
+
+// AI-powered activity estimation from voice recording
+aiRouter.post(
+  '/activity/voice',
+  uploadAudio.single('audio'),
+  asyncHandler(async (req, res) => {
+    const userId = getAuthenticatedUserId(req);
+    const file = req.file;
+    if (!file) {
+      throw new AppError(400, 'AUDIO_REQUIRED', 'Please attach an audio recording under the "audio" field.');
+    }
+    const { weightKg, weightSource } = await resolveUserWeightKg(userId);
+
+    const { result, model, promptVersion, latencyMs } = await analyzeActivityAudio({
+      buffer: file.buffer,
+      mimeType: file.mimetype,
+      weightKg,
+    });
+
+    await logAiInteraction({
+      userId,
+      inputType: 'activity_voice',
+      model,
+      promptVersion,
+      requestMetadata: { mimeType: file.mimetype, bytes: file.size, weightKg, weightSource },
+      structuredResult: result as unknown as Record<string, unknown>,
+      status: result.needsClarification ? 'low_confidence' : 'success',
+      latencyMs,
+    });
+
+    res.json({
+      analysis: result,
+      meta: { model, promptVersion, latencyMs, weightUsedKg: weightKg, weightSource },
+    });
+  }),
+);
+
+// AI-powered activity estimation from screenshot/photo (steps, smartwatch, treadmill, etc.)
+aiRouter.post(
+  '/activity/image',
+  uploadImage.single('image'),
+  asyncHandler(async (req, res) => {
+    const userId = getAuthenticatedUserId(req);
+    const file = req.file;
+    if (!file) {
+      throw new AppError(400, 'IMAGE_REQUIRED', 'Please attach an image under the "image" field.');
+    }
+    const caption = typeof req.body?.caption === 'string' ? req.body.caption.slice(0, 500) : undefined;
+    const { weightKg, weightSource } = await resolveUserWeightKg(userId);
+
+    const { result, model, promptVersion, latencyMs } = await analyzeActivityImage({
+      buffer: file.buffer,
+      mimeType: file.mimetype,
+      weightKg,
+      caption,
+    });
+
+    await logAiInteraction({
+      userId,
+      inputType: 'activity_image',
+      model,
+      promptVersion,
+      requestMetadata: { mimeType: file.mimetype, bytes: file.size, weightKg, weightSource },
       structuredResult: result as unknown as Record<string, unknown>,
       status: result.needsClarification ? 'low_confidence' : 'success',
       latencyMs,

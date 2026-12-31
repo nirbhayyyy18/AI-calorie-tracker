@@ -1,21 +1,27 @@
 'use client';
 
-import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
   Activity,
   AlertTriangle,
+  Camera,
   CheckCircle2,
   Loader2,
+  Mic,
   Plus,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
 import { apiFetch } from '@/lib/api';
 import { getTodayLocalDate } from '@/lib/date';
 import type { ActivityRecord } from '@/lib/types';
+
+type ActivityMode = 'text' | 'voice' | 'photo' | 'manual';
 
 interface AiActivityCandidate {
   localId: string;
@@ -40,6 +46,7 @@ interface AiActivityCandidate {
 
 interface AiActivityResponse {
   analysis: {
+    transcription?: string | null;
     activities: Omit<AiActivityCandidate, 'localId'>[];
     totalEstimatedKcal: number;
     needsClarification: boolean;
@@ -60,15 +67,34 @@ function ActivityContent() {
   const params = useSearchParams();
   const initialDate = params.get('date') || getTodayLocalDate();
   const initialQuery = params.get('q') || '';
+  const initialModeParam = params.get('mode') as ActivityMode | null;
+  const initialMode: ActivityMode =
+    initialModeParam && ['text', 'voice', 'photo', 'manual'].includes(initialModeParam)
+      ? initialModeParam
+      : 'text';
 
   const [date, setDate] = useState(initialDate);
-  const [mode, setMode] = useState<'ai' | 'manual'>('ai');
+  const [mode, setMode] = useState<ActivityMode>(initialMode);
   const [items, setItems] = useState<ActivityRecord[]>([]);
 
-  // AI state
+  // AI text state
   const [aiText, setAiText] = useState(initialQuery);
   const [analyzing, setAnalyzing] = useState(false);
+
+  // Voice recording state
+  const [recording, setRecording] = useState(false);
+  const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+
+  // Photo / screenshot state (Google Fit, smartwatch, treadmill, etc.)
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [photoCaption, setPhotoCaption] = useState('');
+
+  // Shared AI review state
   const [reviewSegments, setReviewSegments] = useState<AiActivityCandidate[]>([]);
+  const [transcription, setTranscription] = useState<string | null>(null);
   const [aiNotes, setAiNotes] = useState<string>('');
   const [aiQuestions, setAiQuestions] = useState<string[]>([]);
   const [aiDisclaimer, setAiDisclaimer] = useState<string>('');
@@ -101,7 +127,21 @@ function ActivityContent() {
     void load();
   }, [load]);
 
-  const handleAnalyzeAi = async () => {
+  const applyAiResult = (res: AiActivityResponse) => {
+    setReviewSegments(
+      res.analysis.activities.map((a, idx) => ({
+        ...a,
+        localId: `${Date.now()}-${idx}`,
+      })),
+    );
+    setTranscription(res.analysis.transcription ?? null);
+    setAiNotes(res.analysis.notes);
+    setAiQuestions(res.analysis.followUpQuestions ?? []);
+    setAiDisclaimer(res.analysis.disclaimer);
+    setWeightUsed(res.meta.weightUsedKg);
+  };
+
+  const handleAnalyzeAiText = async () => {
     if (!aiText.trim()) return;
     setAnalyzing(true);
     setError(null);
@@ -111,18 +151,81 @@ function ActivityContent() {
         method: 'POST',
         body: JSON.stringify({ text: aiText.trim(), localDate: date }),
       });
-      setReviewSegments(
-        res.analysis.activities.map((a, idx) => ({
-          ...a,
-          localId: `${Date.now()}-${idx}`,
-        })),
-      );
-      setAiNotes(res.analysis.notes);
-      setAiQuestions(res.analysis.followUpQuestions ?? []);
-      setAiDisclaimer(res.analysis.disclaimer);
-      setWeightUsed(res.meta.weightUsedKg);
+      applyAiResult(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'AI activity estimation failed.');
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const startVoiceRecording = async () => {
+    setError(null);
+    setSuccess(null);
+    setVoiceNote(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      chunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        if (blob.size < 500) {
+          setError('Recording was too short. Please try again.');
+          return;
+        }
+        setAnalyzing(true);
+        try {
+          const fd = new FormData();
+          fd.append('audio', blob, 'activity.webm');
+          const res = await apiFetch<AiActivityResponse>('/api/v1/ai/activity/voice', {
+            method: 'POST',
+            body: fd,
+          });
+          applyAiResult(res);
+          setVoiceNote('Done! Review estimated segments below.');
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Voice activity analysis failed.');
+        } finally {
+          setAnalyzing(false);
+        }
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+      setVoiceNote('Recording… describe your walk, commute, stairs, or workout in Hindi/Hinglish/English.');
+    } catch {
+      setError('Microphone permission denied or unavailable. Please type your activity instead.');
+    }
+  };
+
+  const stopVoiceRecording = () => {
+    if (mediaRecorderRef.current && recording) {
+      mediaRecorderRef.current.stop();
+      setRecording(false);
+      setVoiceNote('Processing audio with AI…');
+    }
+  };
+
+  const handleAnalyzePhoto = async () => {
+    if (!photoFile) return;
+    setAnalyzing(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const fd = new FormData();
+      fd.append('image', photoFile);
+      if (photoCaption.trim()) fd.append('caption', photoCaption.trim());
+      const res = await apiFetch<AiActivityResponse>('/api/v1/ai/activity/image', {
+        method: 'POST',
+        body: fd,
+      });
+      applyAiResult(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Activity screenshot analysis failed.');
     } finally {
       setAnalyzing(false);
     }
@@ -156,11 +259,13 @@ function ActivityContent() {
           }),
         });
       }
-      setSuccess(
-        `Saved ${reviewSegments.length} activity segment(s) — added to today's Total Burn!`,
-      );
+      setSuccess(`Saved ${reviewSegments.length} activity segment(s) — added to today's Total Burn!`);
       setReviewSegments([]);
       setAiText('');
+      setPhotoFile(null);
+      setPhotoPreview(null);
+      setPhotoCaption('');
+      setTranscription(null);
       setAiQuestions([]);
       setAiNotes('');
       void load();
@@ -215,7 +320,7 @@ function ActivityContent() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Activity &amp; Movement Burn</h1>
           <p className="text-sm text-slate-500">
-            Describe your walk, commute, stairs, or workout naturally — AI calculates active calories automatically.
+            Log walks, commutes, stairs, or workouts via text, voice, or screenshot — net calories above rest (MET − 1).
           </p>
         </div>
         <input
@@ -226,34 +331,40 @@ function ActivityContent() {
         />
       </div>
 
-      {/* Mode Switcher: AI first, Manual as secondary */}
-      <div className="inline-flex rounded-xl border border-slate-200/80 bg-white p-1 shadow-sm">
-        <button
-          onClick={() => setMode('ai')}
-          className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
-            mode === 'ai' ? 'bg-brand-700 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <Sparkles className="h-3.5 w-3.5" /> Describe with AI
-        </button>
-        <button
-          onClick={() => setMode('manual')}
-          className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
-            mode === 'manual' ? 'bg-brand-700 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5" /> Manual Entry
-        </button>
+      {/* Mode Tabs: Text | Voice | Photo/Screenshot | Manual */}
+      <div className="grid grid-cols-4 gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-sm">
+        {(
+          [
+            { id: 'text', label: 'AI Text', icon: Sparkles },
+            { id: 'voice', label: 'Voice', icon: Mic },
+            { id: 'photo', label: 'Photo', icon: Camera },
+            { id: 'manual', label: 'Manual', icon: SlidersHorizontal },
+          ] as const
+        ).map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            onClick={() => {
+              setMode(id);
+              setError(null);
+            }}
+            className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-semibold transition ${
+              mode === id ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Icon className="h-4 w-4" />
+            {label}
+          </button>
+        ))}
       </div>
 
-      {mode === 'ai' ? (
+      {mode === 'text' ? (
         <div className="card space-y-4 border-rose-200/60 bg-gradient-to-br from-white to-rose-50/30">
           <div>
             <label className="label">Tell AI what you did (Hindi, Hinglish, or English)</label>
             <textarea
               rows={3}
               className="input resize-none bg-white"
-              placeholder='e.g. "Subeh ghar se Kurla station walk, FOB staircase chadke platform, Vidyavihar se office walk (return bhi same) + lunch ke baad 10 min walk"'
+              placeholder='e.g. "Subeh ghar se Kurla station walk, FOB staircase, Vidyavihar se office walk (return bhi same) + lunch ke baad 10 min walk"'
               value={aiText}
               onChange={(e) => setAiText(e.target.value)}
             />
@@ -264,7 +375,7 @@ function ActivityContent() {
             </p>
             <button
               type="button"
-              onClick={() => void handleAnalyzeAi()}
+              onClick={() => void handleAnalyzeAiText()}
               disabled={analyzing || aiText.trim().length < 3}
               className="btn-primary bg-rose-600 hover:bg-rose-700"
             >
@@ -273,7 +384,113 @@ function ActivityContent() {
             </button>
           </div>
         </div>
-      ) : (
+      ) : null}
+
+      {mode === 'voice' ? (
+        <div className="card flex flex-col items-center gap-4 border-rose-200/60 bg-gradient-to-br from-white to-rose-50/30 py-8 text-center">
+          <button
+            type="button"
+            onClick={recording ? stopVoiceRecording : () => void startVoiceRecording()}
+            disabled={analyzing}
+            className={`flex h-20 w-20 items-center justify-center rounded-full shadow-md transition ${
+              recording
+                ? 'animate-pulse bg-slate-900 text-white'
+                : 'bg-rose-600 text-white hover:bg-rose-700'
+            }`}
+          >
+            {analyzing ? (
+              <Loader2 className="h-8 w-8 animate-spin" />
+            ) : recording ? (
+              <Square className="h-7 w-7" />
+            ) : (
+              <Mic className="h-8 w-8" />
+            )}
+          </button>
+          <div>
+            <p className="text-sm font-bold text-slate-900">
+              {recording ? 'Tap to stop & estimate burn' : 'Tap microphone to record activity'}
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              {voiceNote ?? 'Say: "Aaj lunch ke baad 15 min walk aur shaam ko 30 min gym kiya"'}
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {mode === 'photo' ? (
+        <div className="card space-y-4 border-rose-200/60 bg-gradient-to-br from-white to-rose-50/30">
+          <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-white/80 p-5 text-center">
+            {photoPreview ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={photoPreview} alt="Activity screenshot preview" className="mb-3 max-h-56 rounded-xl object-contain" />
+            ) : (
+              <>
+                <Upload className="mb-2 h-8 w-8 text-slate-400" />
+                <span className="text-sm font-semibold text-slate-700">
+                  Upload step counter, smartwatch, or treadmill photo
+                </span>
+                <span className="mt-1 text-xs text-slate-500">JPEG, PNG, WebP (max 5 MB)</span>
+              </>
+            )}
+
+            <div className="mt-4 flex w-full flex-wrap items-center justify-center gap-2.5">
+              <label className="btn-secondary cursor-pointer text-xs">
+                <Camera className="h-4 w-4 text-rose-600" />
+                Take Photo
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] ?? null;
+                    setPhotoFile(file);
+                    setPhotoPreview(file ? URL.createObjectURL(file) : null);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+
+              <label className="btn-primary cursor-pointer bg-rose-600 text-xs hover:bg-rose-700">
+                <Upload className="h-4 w-4" />
+                Choose from Gallery
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] ?? null;
+                    setPhotoFile(file);
+                    setPhotoPreview(file ? URL.createObjectURL(file) : null);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+
+          <input
+            type="text"
+            className="input bg-white"
+            placeholder="Optional note (e.g. Google Fit steps screenshot for today)"
+            value={photoCaption}
+            onChange={(e) => setPhotoCaption(e.target.value)}
+          />
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => void handleAnalyzePhoto()}
+              disabled={analyzing || !photoFile}
+              className="btn-primary bg-rose-600 hover:bg-rose-700"
+            >
+              {analyzing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+              Analyze Screenshot
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {mode === 'manual' ? (
         <form onSubmit={handleManualSubmit} className="card space-y-4">
           <h2 className="text-sm font-bold text-slate-900">Manual Activity Entry</h2>
           <div className="grid gap-3 sm:grid-cols-3">
@@ -296,7 +513,7 @@ function ActivityContent() {
                 type="number"
                 required
                 min={1}
-                className="input"
+                className="input stat-num"
                 value={durationMinutes}
                 onChange={(e) => setDurationMinutes(Number(e.target.value))}
               />
@@ -315,18 +532,18 @@ function ActivityContent() {
             </div>
             <div>
               <label className="label">Steps (optional)</label>
-              <input type="number" className="input" value={steps} onChange={(e) => setSteps(e.target.value)} />
+              <input type="number" className="input stat-num" value={steps} onChange={(e) => setSteps(e.target.value)} />
             </div>
             <div>
               <label className="label">Distance km (optional)</label>
-              <input type="number" step="0.1" className="input" value={distanceKm} onChange={(e) => setDistanceKm(e.target.value)} />
+              <input type="number" step="0.1" className="input stat-num" value={distanceKm} onChange={(e) => setDistanceKm(e.target.value)} />
             </div>
             <div>
               <label className="label">Manual kcal override</label>
               <input
                 type="number"
-                className="input"
-                placeholder="Leave blank for MET"
+                className="input stat-num"
+                placeholder="Leave blank for net MET"
                 value={manualKcal}
                 onChange={(e) => setManualKcal(e.target.value)}
               />
@@ -339,7 +556,7 @@ function ActivityContent() {
             </button>
           </div>
         </form>
-      )}
+      ) : null}
 
       {error ? (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">{error}</div>
@@ -371,6 +588,12 @@ function ActivityContent() {
               Confirm &amp; Add to Today’s Burn
             </button>
           </div>
+
+          {transcription ? (
+            <div className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700">
+              <span className="font-semibold">Transcription:</span> &ldquo;{transcription}&rdquo;
+            </div>
+          ) : null}
 
           {aiNotes ? (
             <div className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700">{aiNotes}</div>
@@ -429,7 +652,7 @@ function ActivityContent() {
                     <label className="text-[10px] font-bold uppercase text-slate-500">Minutes</label>
                     <input
                       type="number"
-                      className="input py-1.5 text-xs stat-num"
+                      className="input stat-num py-1.5 text-xs"
                       value={seg.durationMinutes}
                       onChange={(e) => updateSegment(seg.localId, { durationMinutes: Number(e.target.value) })}
                     />
@@ -454,7 +677,7 @@ function ActivityContent() {
                     <label className="text-[10px] font-bold uppercase text-slate-500">Active kcal</label>
                     <input
                       type="number"
-                      className="input py-1.5 text-xs font-bold text-rose-700 stat-num"
+                      className="input stat-num py-1.5 text-xs font-bold text-rose-700"
                       value={seg.estimatedKcal}
                       onChange={(e) => updateSegment(seg.localId, { estimatedKcal: Number(e.target.value) })}
                     />
