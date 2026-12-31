@@ -17,7 +17,9 @@ export function getSql(): Sql {
     );
   }
   if (!sqlClient) {
-    sqlClient = postgres(env.DATABASE_URL, {
+    const pgDefault = (postgres as unknown as { default?: typeof postgres }).default;
+    const pgFn = typeof pgDefault === 'function' ? pgDefault : postgres;
+    sqlClient = pgFn(env.DATABASE_URL, {
       prepare: false, // Works cleanly with both Supabase pooler and direct PostgreSQL
       max: process.env.VERCEL ? 2 : 10,
       idle_timeout: 20,

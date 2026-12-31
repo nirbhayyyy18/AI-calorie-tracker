@@ -17,9 +17,14 @@ export function createApp() {
       ? helmetDefault
       : (helmet as unknown as () => express.RequestHandler);
   app.use(helmetFn());
+  const corsDefault = (cors as unknown as { default?: (opts: Record<string, unknown>) => express.RequestHandler }).default;
+  const corsFn =
+    typeof corsDefault === 'function'
+      ? corsDefault
+      : (cors as unknown as (opts: Record<string, unknown>) => express.RequestHandler);
   app.use(
-    cors({
-      origin(origin, callback) {
+    corsFn({
+      origin(origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) {
         if (!origin) return callback(null, true);
         if (allowedOrigins.includes(origin)) return callback(null, true);
         return callback(null, false);

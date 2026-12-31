@@ -38,7 +38,10 @@ const ALLOWED_AUDIO_MIME = new Set([
   'audio/x-m4a',
 ]);
 
-const uploadImage = multer({
+const multerDefault = (multer as unknown as { default?: typeof multer }).default;
+const multerFn = typeof multerDefault === 'function' ? multerDefault : multer;
+
+const uploadImage = multerFn({
   storage: multer.memoryStorage(),
   limits: { fileSize: env.AI_MAX_IMAGE_BYTES },
   fileFilter: (_req, file, cb) => {
@@ -47,7 +50,7 @@ const uploadImage = multer({
   },
 });
 
-const uploadAudio = multer({
+const uploadAudio = multerFn({
   storage: multer.memoryStorage(),
   limits: { fileSize: env.AI_MAX_AUDIO_BYTES },
   fileFilter: (_req, file, cb) => {
