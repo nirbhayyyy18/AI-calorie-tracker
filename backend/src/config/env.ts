@@ -38,7 +38,7 @@ if (!parsed.success) {
 export const env = parsed.data;
 
 export const allowedOrigins = env.WEB_ORIGIN.split(',')
-  .map((o) => o.trim())
+  .map((o) => o.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 
 export const featureFlags = {

@@ -18,6 +18,10 @@ declare global {
 }
 
 export async function requireAuth(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  if (req.method === 'OPTIONS') {
+    next();
+    return;
+  }
   try {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
